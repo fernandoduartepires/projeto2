@@ -66,6 +66,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
     clearSearchBtn.addEventListener('click', clearSearch);
 
+    document.addEventListener('click', (e) => {
+        const tagBtn = e.target.closest('.tag-pill[data-tag]');
+        if (tagBtn) {
+            quickSearchTag(tagBtn.getAttribute('data-tag'));
+        }
+    });
+
     loadRecentProducts(true);
 });
 
@@ -94,12 +101,12 @@ async function submitProduct(nome, descricao) {
         const payload = await response.json();
         const newProduct = payload.data;
         displayResult(newProduct);
-        updateHashStats(payload.hash_table);
+        updateCatalogStats(payload.hash_table);
 
         document.getElementById('product-name').value = '';
         document.getElementById('product-description').value = '';
 
-        // Limpa busca ativa para exibir o produto recém-indexado no catálogo
+        // Limpa busca ativa para exibir o produto recém-adicionado na vitrine
         activeSearchQuery = '';
         document.getElementById('search-input').value = '';
         document.getElementById('clear-search-btn').classList.add('hidden');
@@ -116,7 +123,11 @@ async function submitProduct(nome, descricao) {
         loadRecentProducts(false, true);
     } catch (error) {
         console.error('Error submitting product:', error);
-        resultDiv.innerHTML = `<p style="color: red;">Erro ao cadastrar produto. Verifique se a API está em execução.</p>`;
+        resultDiv.innerHTML = `
+            <div class="error-alert">
+                Não foi possível cadastrar o produto agora. Tente novamente em instantes.
+            </div>
+        `;
     } finally {
         loadingDiv.classList.add('hidden');
         submitBtn.disabled = false;
@@ -125,21 +136,26 @@ async function submitProduct(nome, descricao) {
 
 function displayResult(product) {
     const resultDiv = document.getElementById('result-content');
-    const categoryColor = getCategoryColor(product.categoria);
+    const theme = getCategoryTheme(product.categoria);
     const tagsHtml = (product.tags || [])
-        .map(tag => `<span class="tag-pill" onclick="quickSearchTag('${escapeHtml(tag)}')">#${escapeHtml(tag)}</span>`)
+        .map(tag => `<button type="button" class="tag-pill" data-tag="${escapeHtml(tag)}">${escapeHtml(tag)}</button>`)
         .join('');
 
     resultDiv.innerHTML = `
-        <div class="product-card" style="border-left-color: ${categoryColor}">
-            <h3>Produto Indexado com Sucesso</h3>
-            <p><strong>Produto:</strong> ${escapeHtml(product.nome)}</p>
-            <p><strong>Categoria:</strong> <span class="badge" style="background-color: ${categoryColor}">${escapeHtml(product.categoria)}</span></p>
-            <p><strong>Tags geradas pela IA:</strong></p>
-            <div class="tags-list">${tagsHtml}</div>
-            <p style="margin-top: 0.75rem;"><strong>Justificativa:</strong> ${escapeHtml(product.justificativa)}</p>
-            <hr>
-            <p><small>ID na Hash Table: #${escapeHtml(product.id ?? 'N/A')}</small></p>
+        <div class="success-card">
+            <div class="success-card-header">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+                    <polyline points="22 4 12 14.01 9 11.01"></polyline>
+                </svg>
+                <span>Produto adicionado à vitrine!</span>
+            </div>
+            <h3>${escapeHtml(product.nome)}</h3>
+            <p>
+                <span class="badge" style="background-color: ${theme.bg}; color: ${theme.text};">${escapeHtml(product.categoria || 'Geral')}</span>
+            </p>
+            ${product.justificativa ? `<p>${escapeHtml(product.justificativa)}</p>` : ''}
+            ${tagsHtml ? `<div class="tags-label">Palavras-chave do produto:</div><div class="tags-list">${tagsHtml}</div>` : ''}
         </div>
     `;
 }
@@ -147,11 +163,12 @@ function displayResult(product) {
 async function loadRecentProducts(isInitialLoad = false, isSilentSync = false) {
     const feedDiv = document.getElementById('products-feed');
     const loadBtn = document.getElementById('load-products-btn');
+    const loadBtnText = loadBtn ? loadBtn.querySelector('span') : null;
 
     if (isInitialLoad && currentProducts.length === 0) {
-        feedDiv.innerHTML = '<p>Carregando catálogo...</p>';
+        feedDiv.innerHTML = '<div class="state-box"><p>Carregando produtos da loja...</p></div>';
     } else if (loadBtn && !isSilentSync) {
-        loadBtn.textContent = 'Atualizando...';
+        if (loadBtnText) loadBtnText.textContent = 'Atualizando...';
         loadBtn.disabled = true;
     }
 
@@ -163,16 +180,26 @@ async function loadRecentProducts(isInitialLoad = false, isSilentSync = false) {
 
         const payload = await response.json();
         currentProducts = payload.data || [];
-        updateHashStats(payload.hash_table);
+        updateCatalogStats(payload.hash_table);
         displayProductsFeed(currentProducts);
     } catch (error) {
         console.error('Error loading products:', error);
+        const statsEl = document.getElementById('hash-stats');
+        if (statsEl && currentProducts.length === 0) {
+            statsEl.textContent = 'Vitrine indisponível';
+        }
         if (currentProducts.length === 0) {
-            feedDiv.innerHTML = `<p style="color: red;">Erro ao carregar produtos. Verifique se o backend está ativo.</p>`;
+            feedDiv.innerHTML = `
+                <div class="state-box state-box-error">
+                    <h3>Vitrine temporariamente indisponível</h3>
+                    <p>Não foi possível carregar os produtos no momento. Tente novamente em instantes.</p>
+                    <button type="button" class="btn secondary-btn" onclick="loadRecentProducts(true)">Tentar novamente</button>
+                </div>
+            `;
         }
     } finally {
         if (loadBtn && !isSilentSync) {
-            loadBtn.textContent = 'Atualizar';
+            if (loadBtnText) loadBtnText.textContent = 'Atualizar';
             loadBtn.disabled = false;
         }
     }
@@ -185,7 +212,7 @@ async function searchProductsByTags(query) {
 
     activeSearchQuery = query;
     clearBtn.classList.remove('hidden');
-    feedDiv.innerHTML = '<p>Buscando na Tabela de Dispersão...</p>';
+    feedDiv.innerHTML = '<div class="state-box"><p>Buscando produtos...</p></div>';
 
     try {
         const response = await fetch(`${EFFECTIVE_API_BASE_URL}/produtos/busca?q=${encodeURIComponent(query)}`);
@@ -196,15 +223,21 @@ async function searchProductsByTags(query) {
         const payload = await response.json();
         const results = payload.data || [];
         const searchedTags = payload.tags_buscadas || [];
-        updateHashStats(payload.hash_table);
+        updateCatalogStats(payload.hash_table);
 
         statusDiv.classList.remove('hidden');
-        statusDiv.innerHTML = `Busca por tags: <strong>${searchedTags.map(t => '#' + escapeHtml(t)).join(', ')}</strong> — ${results.length} produto(s) encontrado(s).`;
+        const termsText = searchedTags.map(t => escapeHtml(t)).join(', ');
+        statusDiv.innerHTML = `Resultados para <strong>${termsText}</strong> — ${results.length} produto(s) encontrado(s).`;
 
         displayProductsFeed(results, null, searchedTags);
     } catch (error) {
         console.error('Error searching products:', error);
-        feedDiv.innerHTML = `<p style="color: red;">Erro ao buscar produtos por tags.</p>`;
+        feedDiv.innerHTML = `
+            <div class="state-box state-box-error">
+                <h3>Erro na busca</h3>
+                <p>Não foi possível pesquisar os produtos no momento. Tente novamente.</p>
+            </div>
+        `;
     }
 }
 
@@ -222,10 +255,12 @@ function clearSearch() {
     loadRecentProducts(false);
 }
 
-function updateHashStats(stats) {
+function updateCatalogStats(stats) {
     const statsEl = document.getElementById('hash-stats');
     if (!statsEl || !stats) return;
-    statsEl.textContent = `Hash Table: ${stats.total_produtos || 0} produto(s) | ${stats.total_tags || 0} tag(s) | ${stats.buckets_ocupados || 0}/${stats.total_buckets || 0} buckets ocupados`;
+    const total = stats.total_produtos || 0;
+    const label = total === 1 ? '1 produto disponível' : `${total} produtos disponíveis`;
+    statsEl.textContent = label;
 }
 
 function displayProductsFeed(products, highlightId = null, searchedTags = []) {
@@ -233,8 +268,8 @@ function displayProductsFeed(products, highlightId = null, searchedTags = []) {
 
     if (!products || products.length === 0) {
         feedDiv.innerHTML = activeSearchQuery
-            ? '<p>Nenhum produto encontrado para as tags pesquisadas.</p>'
-            : '<p>Nenhum produto cadastrado ainda. Cadastre o primeiro ao lado!</p>';
+            ? '<div class="state-box"><h3>Nenhum produto encontrado</h3><p>Tente buscar por outra palavra-chave ou limpe o filtro para ver toda a vitrine.</p></div>'
+            : '<div class="state-box"><h3>Sua vitrine ainda está vazia</h3><p>Adicione o primeiro produto no formulário ao lado para começar.</p></div>';
         return;
     }
 
@@ -243,33 +278,37 @@ function displayProductsFeed(products, highlightId = null, searchedTags = []) {
 
     products.forEach(product => {
         const productIdStr = String(product.id);
-        const categoryColor = getCategoryColor(product.categoria);
-        const card = document.createElement('div');
+        const theme = getCategoryTheme(product.categoria);
+        const card = document.createElement('article');
         const isNew = highlightId !== null && productIdStr === String(highlightId);
 
-        card.className = isNew ? 'product-card feed-card new-product-highlight' : 'product-card feed-card';
-        card.style.borderLeftColor = categoryColor;
+        card.className = isNew ? 'product-card new-product-highlight' : 'product-card';
+        card.style.borderTopColor = theme.accent;
 
         const tagsHtml = (product.tags || []).map(tag => {
             const isMatched = searchedNorm.has(normalizeTagClient(tag));
             const pillClass = isMatched ? 'tag-pill matched' : 'tag-pill';
-            return `<button type="button" class="${pillClass}" onclick="quickSearchTag('${escapeHtml(tag)}')">#${escapeHtml(tag)}</button>`;
+            return `<button type="button" class="${pillClass}" data-tag="${escapeHtml(tag)}">${escapeHtml(tag)}</button>`;
         }).join('');
 
         const relevanceHtml = product.relevancia
-            ? `<span>🎯 ${product.relevancia} tag(s) compatível(eis)</span>`
+            ? `<span class="match-badge">Combina com sua busca (${product.relevancia})</span>`
             : '';
 
         card.innerHTML = `
-            <div class="feed-header">
-                <span class="product-title">${escapeHtml(product.nome)}</span>
-                <span class="badge" style="background-color: ${categoryColor}">${escapeHtml(product.categoria || 'Outros')}</span>
+            <div>
+                <div class="feed-header">
+                    <h3 class="product-title">${escapeHtml(product.nome)}</h3>
+                    <span class="badge" style="background-color: ${theme.bg}; color: ${theme.text};">${escapeHtml(product.categoria || 'Geral')}</span>
+                </div>
+                <p class="feed-desc">${escapeHtml(product.descricao)}</p>
             </div>
-            <p class="feed-desc">${escapeHtml(product.descricao)}</p>
-            <div class="tags-list">${tagsHtml}</div>
-            <div class="feed-meta">
-                <span>ID: #${escapeHtml(product.id)}</span>
-                ${relevanceHtml}
+            <div>
+                <div class="tags-list">${tagsHtml}</div>
+                <div class="feed-meta">
+                    <span>Ref. #${escapeHtml(product.id)}</span>
+                    ${relevanceHtml}
+                </div>
             </div>
         `;
 
@@ -279,14 +318,28 @@ function displayProductsFeed(products, highlightId = null, searchedTags = []) {
     feedDiv.replaceChildren(fragment);
 }
 
-function getCategoryColor(category) {
+function getCategoryTheme(category) {
     const c = String(category || '').toLowerCase();
-    if (c.includes('calçado') || c.includes('calcado')) return '#2980b9';
-    if (c.includes('esporte')) return '#27ae60';
-    if (c.includes('eletrônico') || c.includes('eletronico') || c.includes('informática') || c.includes('informatica')) return '#8e44ad';
-    if (c.includes('vestuário') || c.includes('vestuario')) return '#e67e22';
-    if (c.includes('casa')) return '#16a085';
-    if (c.includes('acessório') || c.includes('acessorio')) return '#d35400';
-    if (c.includes('beleza')) return '#e84393';
-    return '#607d8b';
+    if (c.includes('calçado') || c.includes('calcado')) {
+        return { accent: '#2563eb', bg: '#dbeafe', text: '#1e40af' };
+    }
+    if (c.includes('esporte')) {
+        return { accent: '#10b981', bg: '#d1fae5', text: '#065f46' };
+    }
+    if (c.includes('eletrônico') || c.includes('eletronico') || c.includes('informática') || c.includes('informatica')) {
+        return { accent: '#7c3aed', bg: '#ede9fe', text: '#5b21b6' };
+    }
+    if (c.includes('vestuário') || c.includes('vestuario')) {
+        return { accent: '#f59e0b', bg: '#fef3c7', text: '#92400e' };
+    }
+    if (c.includes('casa')) {
+        return { accent: '#0d9488', bg: '#ccfbf1', text: '#115e59' };
+    }
+    if (c.includes('acessório') || c.includes('acessorio')) {
+        return { accent: '#ea580c', bg: '#ffedd5', text: '#9a3412' };
+    }
+    if (c.includes('beleza')) {
+        return { accent: '#ec4899', bg: '#fce7f3', text: '#9d174d' };
+    }
+    return { accent: '#64748b', bg: '#f1f5f9', text: '#334155' };
 }
