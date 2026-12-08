@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Catálogo IA - Tags Automáticas & Hash Table</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <div class="container">
+        <!-- Lado Esquerdo: Cadastro do Produto -->
+        <div class="panel left-panel">
+            <div class="header">
+                <h1>Novo Produto</h1>
+                <p>Informe nome e descrição para a IA gerar tags e indexar na Tabela de Dispersão.</p>
+            </div>
+
+            <form id="product-form">
+                <div class="form-group">
+                    <label for="product-name">Nome do Produto:</label>
+                    <input
+                        type="text"
+                        id="product-name"
+                        placeholder="Ex: Tênis azul para corrida em asfalto"
+                        required
+                    >
+                </div>
+                <div class="form-group">
+                    <label for="product-description">Descrição do Produto:</label>
+                    <textarea
+                        id="product-description"
+                        rows="5"
+                        placeholder="Ex: Calçado esportivo leve com solado de borracha e amortecimento ideal para treinos e corridas no asfalto."
+                        required
+                    ></textarea>
+                </div>
+                <button type="submit" class="btn primary-btn">Gerar Tags e Cadastrar</button>
+            </form>
+
+            <div id="loading" class="hidden">
+                <div class="spinner"></div>
+                <p>A IA está analisando a descrição e indexando na Hash Table...</p>
+            </div>
+
+            <div id="result-container" class="result-box">
+                <div id="result-content"></div>
+            </div>
+        </div>
+
+        <!-- Lado Direito: Busca por Tags e Catálogo -->
+        <div class="panel right-panel">
+            <div class="header flex-between">
+                <div>
+                    <h2>Catálogo & Busca por Tags</h2>
+                    <p id="hash-stats" class="hash-stats">Hash Table: carregando...</p>
+                </div>
+                <button id="load-products-btn" class="btn secondary-btn">Atualizar</button>
+            </div>
+
+            <form id="search-form" class="search-bar">
+                <input
+                    type="text"
+                    id="search-input"
+                    placeholder="Buscar por tags (ex: corrida, azul, calçado)..."
+                >
+                <button type="submit" class="btn search-btn">Buscar</button>
+                <button type="button" id="clear-search-btn" class="btn secondary-btn hidden">Limpar</button>
+            </form>
+
+            <div id="search-status" class="search-status hidden"></div>
+
+            <div id="products-feed" class="feed-container">
+                <p>Carregando catálogo...</p>
+            </div>
+        </div>
+    </div>
+
+    <script src="app.js"></script>
+</body>
+</html>
