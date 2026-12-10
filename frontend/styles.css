@@ -180,6 +180,14 @@ textarea {
     min-height: 110px;
 }
 
+.field-hint {
+    display: block;
+    margin-top: 0.45rem;
+    font-size: 0.8rem;
+    color: var(--text-muted);
+    line-height: 1.4;
+}
+
 input[type="text"]:focus,
 textarea:focus {
     outline: none;

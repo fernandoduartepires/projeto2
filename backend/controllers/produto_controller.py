@@ -1,5 +1,6 @@
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
+from typing import Optional
 import os
 import re
 import json
@@ -17,8 +18,9 @@ router = APIRouter()
 
 
 class ProdutoRequest(BaseModel):
-    nome: str
-    descricao: str
+    texto: Optional[str] = None
+    nome: Optional[str] = None
+    descricao: Optional[str] = None
 
 
 _STOPWORDS = {
@@ -78,9 +80,9 @@ def _keyword_matches(normalized_text: str, normalized_tokens: set, kw: str) -> b
     return norm_kw in normalized_tokens
 
 
-def fallback_smart_tagging(nome: str, descricao: str) -> dict:
+def fallback_smart_tagging(texto_produto: str, descricao: str = "") -> dict:
     """Geração inteligente local de tags caso a chave do Gemini não esteja configurada ou falhe."""
-    combined = f"{nome} {descricao}".lower()
+    combined = f"{texto_produto} {descricao}".strip().lower()
     normalized_text = normalize_tag(combined)
     tokens = re.findall(r"[a-zA-ZÀ-ÿ0-9]+", combined)
     normalized_tokens = {normalize_tag(t) for t in tokens}
@@ -122,8 +124,8 @@ def fallback_smart_tagging(nome: str, descricao: str) -> dict:
 
     tags = tags[:7]
     justificativa = (
-        f"Produto categorizado em '{detected_category}' com {len(tags)} tags extraídas "
-        f"dos atributos de nome e descrição para indexação na Tabela de Dispersão."
+        f"Classificado em '{detected_category}' com {len(tags)} palavras-chave "
+        f"identificadas a partir do nome e descrição do produto."
     )
 
     return {
@@ -157,21 +159,22 @@ def _call_gemini_rest(api_key: str, model_name: str, prompt: str) -> dict:
         return json.loads(text.strip())
 
 
-def analyze_product_with_gemini(nome: str, descricao: str) -> dict:
+def analyze_product_with_gemini(texto_produto: str, descricao: str = "") -> dict:
+    combined_input = f"{texto_produto} {descricao}".strip() if descricao and descricao.strip() != texto_produto.strip() else texto_produto.strip()
     api_key = _get_clean_env("GEMINI_API_KEY")
     if not api_key:
         print("Warning: GEMINI_API_KEY environment variable not set. Using smart fallback.")
-        return fallback_smart_tagging(nome, descricao)
+        return fallback_smart_tagging(combined_input)
 
     prompt = f"""
     Você é um assistente de catalogação e indexação para um e-commerce.
-    Analise o nome e a descrição do produto abaixo e gere:
+    O usuário informou o nome e a descrição do produto juntos no texto abaixo.
+    Analise esse texto e gere:
     1. A 'categoria' principal do e-commerce (ex: Calçados, Esporte e Lazer, Eletrônicos, Informática, Vestuário, Casa e Decoração, Acessórios, Beleza e Saúde, Outros).
     2. Uma lista de 4 a 7 'tags' relevantes, curtas, em português, em minúsculas e sem '#' (ex: ["calçado", "esporte", "corrida", "azul", "tênis"]), úteis para busca de clientes e indexação em Tabela de Dispersão.
     3. Uma 'justificativa' curta (1 frase em português) explicando a escolha das tags.
 
-    Nome do produto: "{nome}"
-    Descrição do produto: "{descricao}"
+    Produto (nome e descrição): "{combined_input}"
 
     Responda APENAS com um objeto JSON no seguinte formato (sem markdown ```json):
     {{
@@ -204,15 +207,36 @@ def analyze_product_with_gemini(nome: str, descricao: str) -> dict:
             print(f"Aviso ao chamar Gemini REST '{model_name}': {e}")
 
     print("Usando gerador inteligente de tags de fallback.")
-    return fallback_smart_tagging(nome, descricao)
+    return fallback_smart_tagging(combined_input)
+
+
+def _extract_nome_e_descricao(produto: ProdutoRequest) -> tuple[str, str]:
+    texto = (produto.texto or "").strip()
+    if texto:
+        if len(texto) <= 200:
+            return texto, texto
+        first_line = texto.splitlines()[0].strip()
+        if 0 < len(first_line) <= 200:
+            return first_line, texto
+        return f"{texto[:197].rstrip()}...", texto
+
+    nome = (produto.nome or "").strip()
+    descricao = (produto.descricao or "").strip()
+    combined = nome or descricao
+    if not combined:
+        return "", ""
+    if not nome:
+        nome = combined[:200] if len(combined) <= 200 else f"{combined[:197].rstrip()}..."
+    if not descricao:
+        descricao = nome
+    return nome[:200], descricao
 
 
 @router.post("/produtos")
 def create_produto(produto: ProdutoRequest):
-    nome = produto.nome.strip()
-    descricao = produto.descricao.strip()
+    nome, descricao = _extract_nome_e_descricao(produto)
     if not nome or not descricao:
-        raise HTTPException(status_code=400, detail="Nome e descrição do produto são obrigatórios.")
+        raise HTTPException(status_code=400, detail="Informe o nome e a descrição do produto.")
 
     analysis = analyze_product_with_gemini(nome, descricao)
 

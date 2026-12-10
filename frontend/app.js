@@ -39,11 +39,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
     productForm.addEventListener('submit', async (e) => {
         e.preventDefault();
-        const nome = document.getElementById('product-name').value.trim();
-        const descricao = document.getElementById('product-description').value.trim();
-        if (!nome || !descricao) return;
+        const texto = document.getElementById('product-input').value.trim();
+        if (!texto) return;
 
-        await submitProduct(nome, descricao);
+        await submitProduct(texto);
     });
 
     loadProductsBtn.addEventListener('click', () => {
@@ -76,7 +75,7 @@ document.addEventListener('DOMContentLoaded', () => {
     loadRecentProducts(true);
 });
 
-async function submitProduct(nome, descricao) {
+async function submitProduct(texto) {
     const resultDiv = document.getElementById('result-content');
     const loadingDiv = document.getElementById('loading');
     const submitBtn = document.querySelector('#product-form button[type="submit"]');
@@ -91,7 +90,7 @@ async function submitProduct(nome, descricao) {
             headers: {
                 'Content-Type': 'application/json'
             },
-            body: JSON.stringify({ nome, descricao })
+            body: JSON.stringify({ texto })
         });
 
         if (!response.ok) {
@@ -103,8 +102,7 @@ async function submitProduct(nome, descricao) {
         displayResult(newProduct);
         updateCatalogStats(payload.hash_table);
 
-        document.getElementById('product-name').value = '';
-        document.getElementById('product-description').value = '';
+        document.getElementById('product-input').value = '';
 
         // Limpa busca ativa para exibir o produto recém-adicionado na vitrine
         activeSearchQuery = '';
@@ -295,13 +293,19 @@ function displayProductsFeed(products, highlightId = null, searchedTags = []) {
             ? `<span class="match-badge">Combina com sua busca (${product.relevancia})</span>`
             : '';
 
+        const nome = (product.nome || '').trim();
+        const descricao = (product.descricao || '').trim();
+        const isTruncatedPrefix = nome.endsWith('...') && descricao.startsWith(nome.slice(0, -3));
+        const titleText = isTruncatedPrefix ? descricao : (nome || descricao);
+        const showSeparateDesc = !isTruncatedPrefix && descricao && descricao !== nome;
+
         card.innerHTML = `
             <div>
                 <div class="feed-header">
-                    <h3 class="product-title">${escapeHtml(product.nome)}</h3>
+                    <h3 class="product-title">${escapeHtml(titleText)}</h3>
                     <span class="badge" style="background-color: ${theme.bg}; color: ${theme.text};">${escapeHtml(product.categoria || 'Geral')}</span>
                 </div>
-                <p class="feed-desc">${escapeHtml(product.descricao)}</p>
+                ${showSeparateDesc ? `<p class="feed-desc">${escapeHtml(descricao)}</p>` : ''}
             </div>
             <div>
                 <div class="tags-list">${tagsHtml}</div>

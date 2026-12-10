@@ -35,27 +35,19 @@
             <aside class="panel left-panel">
                 <div class="panel-header">
                     <h1>Novo Produto</h1>
-                    <p>Adicione um item ao catálogo. A categoria e os filtros de busca são organizados automaticamente.</p>
+                    <p>Informe o nome e a descrição juntos no mesmo campo para organizar o item na loja.</p>
                 </div>
 
                 <form id="product-form" class="product-form">
                     <div class="form-group">
-                        <label for="product-name">Nome do produto</label>
-                        <input
-                            type="text"
-                            id="product-name"
+                        <label for="product-input">Nome e descrição do produto</label>
+                        <textarea
+                            id="product-input"
+                            rows="4"
                             placeholder="Ex: Tênis azul para corrida em asfalto"
                             required
-                        >
-                    </div>
-                    <div class="form-group">
-                        <label for="product-description">Descrição</label>
-                        <textarea
-                            id="product-description"
-                            rows="4"
-                            placeholder="Ex: Calçado esportivo leve com solado de borracha e amortecimento ideal para treinos e corridas."
-                            required
                         ></textarea>
+                        <small class="field-hint">Inclua o tipo do item, cor, uso ou características principais no mesmo texto.</small>
                     </div>
                     <button type="submit" class="btn primary-btn">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
