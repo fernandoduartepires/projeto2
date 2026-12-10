@@ -1,4 +1,4 @@
-const API_BASE_URL = 'https://SUA-URL-DO-RENDER.onrender.com/api';
+const API_BASE_URL = 'https://projeto2-tf5i.onrender.com/api';
 
 function getEffectiveApiBaseUrl() {
     const raw = (API_BASE_URL || '').trim().replace(/\/+$/, '');
