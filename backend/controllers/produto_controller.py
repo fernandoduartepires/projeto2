@@ -32,13 +32,26 @@ _STOPWORDS = {
     "produto", "item", "novo", "nova", "uso", "cor", "tamanho",
 }
 
+_CLOTHING_KEYWORDS = [
+    "camisa", "camiseta", "calca", "calça", "jeans", "jaqueta", "casaco", "moletom",
+    "moleton", "vestido", "saia", "short", "shorts", "bermuda", "blusa", "blusinha",
+    "sueter", "suéter", "trico", "tricô", "cardigan", "blazer", "terno", "paleto",
+    "paletó", "regata", "cropped", "body", "macacao", "macacão", "jardineira",
+    "pijama", "camisola", "robe", "lingerie", "cueca", "calcinha", "sutia", "sutiã",
+    "top fitness", "top cropped", "legging", "meia", "meias", "biquini", "biquíni",
+    "maio", "maiô", "sunga", "agasalho", "sobretudo", "colete", "poncho", "roupa",
+    "roupas", "vestuario", "vestuário", "vestimenta", "traje", "uniforme", "farda",
+    "quimono", "kimono", "polo", "hoodie", "parka", "trench", "capa de chuva",
+    "fantasia", "corta vento", "corta-vento",
+]
+
 _CATEGORY_RULES = [
+    ("Vestuário", _CLOTHING_KEYWORDS, ["vestuário", "roupa"]),
     ("Calçados", ["tênis", "tenis", "sapato", "sandália", "sandalia", "bota", "chinelo", "sapatilha", "chuteira", "calçado", "calcado"], ["calçado"]),
     ("Esporte e Lazer", ["corrida", "correr", "academia", "treino", "musculação", "futebol", "bicicleta", "ciclismo", "natação", "esporte", "fitness", "caminhada", "asfalto"], ["esporte"]),
     ("Eletrônicos", ["smartphone", "celular", "fone", "bluetooth", "tv", "caixa de som", "carregador", "câmera", "camera", "smartwatch", "eletrônico", "eletronico"], ["eletrônico"]),
     ("Informática", ["notebook", "laptop", "teclado", "mouse", "monitor", "ssd", "placa", "pc", "computador", "impressora", "usb", "gamer"], ["informática"]),
-    ("Vestuário", ["camisa", "camiseta", "calça", "calca", "jaqueta", "moletom", "vestido", "short", "bermuda", "roupa", "algodão", "algodao"], ["vestuário"]),
-    ("Casa e Decoração", ["sofá", "sofa", "cadeira", "mesa", "luminária", "luminaria", "panela", "cafeteira", "cozinha", "cama", "almofada", "casa"], ["casa"]),
+    ("Casa e Decoração", ["sofá", "sofa", "cadeira", "mesa", "luminária", "luminaria", "panela", "cafeteira", "cozinha", "cama", "almofada", "casa", "lençol", "lencol", "toalha"], ["casa"]),
     ("Acessórios", ["mochila", "bolsa", "carteira", "óculos", "oculos", "relógio", "relogio", "cinto", "boné", "bone"], ["acessório"]),
     ("Beleza e Saúde", ["perfume", "shampoo", "creme", "protetor", "hidratante", "maquiagem", "escova", "vitamina"], ["beleza"]),
 ]
@@ -99,7 +112,12 @@ def fallback_smart_tagging(texto_produto: str, descricao: str = "") -> dict:
             seen_norm.add(norm)
             tags.append(clean)
 
-    # 1. Regras semânticas de categoria e tags base (ex: tênis -> calçado, corrida -> esporte)
+    is_vestimenta = any(
+        _keyword_matches(normalized_text, normalized_tokens, kw)
+        for kw in _CLOTHING_KEYWORDS
+    )
+
+    # 1. Regras semânticas de categoria e tags base
     for cat_name, keywords, base_tags in _CATEGORY_RULES:
         for kw in keywords:
             if _keyword_matches(normalized_text, normalized_tokens, kw):
@@ -124,12 +142,25 @@ def fallback_smart_tagging(texto_produto: str, descricao: str = "") -> dict:
         tags = ["geral", "catalogo"]
 
     tags = tags[:7]
+
+    if not is_vestimenta:
+        return {
+            "is_vestimenta": False,
+            "categoria": detected_category,
+            "tags": tags,
+            "justificativa": (
+                "O produto informado não parece ser uma vestimenta "
+                "(apenas peças de roupa e vestuário são aceitas)."
+            ),
+        }
+
     justificativa = (
         f"Classificado em '{detected_category}' com {len(tags)} palavras-chave "
         f"identificadas a partir do nome e descrição do produto."
     )
 
     return {
+        "is_vestimenta": True,
         "categoria": detected_category,
         "tags": tags,
         "justificativa": justificativa,
@@ -160,6 +191,18 @@ def _call_gemini_rest(api_key: str, model_name: str, prompt: str) -> dict:
         return json.loads(text.strip())
 
 
+def _parse_bool_flag(value) -> Optional[bool]:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        norm = value.strip().lower()
+        if norm in ("true", "sim", "yes", "1"):
+            return True
+        if norm in ("false", "nao", "não", "no", "0"):
+            return False
+    return None
+
+
 def analyze_product_with_gemini(texto_produto: str, descricao: str = "") -> dict:
     combined_input = f"{texto_produto} {descricao}".strip() if descricao and descricao.strip() != texto_produto.strip() else texto_produto.strip()
     api_key = _get_clean_env("GEMINI_API_KEY")
@@ -168,18 +211,22 @@ def analyze_product_with_gemini(texto_produto: str, descricao: str = "") -> dict
         return fallback_smart_tagging(combined_input)
 
     prompt = f"""
-    Você é um assistente de catalogação e indexação para um e-commerce.
+    Você é um assistente de catalogação e validação para uma loja de roupas (e-commerce de vestimentas).
     O usuário informou o nome e a descrição do produto juntos no texto abaixo.
-    Analise esse texto e gere:
-    1. A 'categoria' principal do e-commerce (ex: Calçados, Esporte e Lazer, Eletrônicos, Informática, Vestuário, Casa e Decoração, Acessórios, Beleza e Saúde, Outros).
-    2. Uma lista de 4 a 7 'tags' relevantes, curtas, em português, em minúsculas e sem '#' (ex: ["calçado", "esporte", "corrida", "azul", "tênis"]), úteis para busca de clientes e indexação em Tabela de Dispersão.
-    3. Uma 'justificativa' curta (1 frase em português) explicando a escolha das tags.
+    Faça o seguinte:
+    1. Verifique se o produto descrito é uma VESTIMENTA (peça de roupa/vestuário para vestir no corpo, como camisa, camiseta, calça, vestido, jaqueta, casaco, moletom, saia, short, bermuda, blusa, blazer, terno, regata, macacão, pijama, roupa íntima, meia, biquíni, agasalho, etc.).
+       - Se NÃO for uma vestimenta (por exemplo: eletrônicos, informática, móveis, eletrodomésticos, alimentos, bebidas, ferramentas, livros, cosméticos, veículos, calçados, objetos de decoração, etc.), defina "is_vestimenta": false e explique em 1 frase na "justificativa" por que não é uma vestimenta.
+       - Se FOR uma vestimenta, defina "is_vestimenta": true.
+    2. Defina a 'categoria' principal (ex: Vestuário, Esporte e Lazer, Moda Íntima, Moda Praia, ou outra adequada).
+    3. Gere uma lista de 4 a 7 'tags' relevantes, curtas, em português, em minúsculas e sem '#' (ex: ["vestuário", "camiseta", "algodão", "azul", "corrida"]).
+    4. Escreva uma 'justificativa' curta (1 frase em português).
 
     Produto (nome e descrição): "{combined_input}"
 
     Responda APENAS com um objeto JSON no seguinte formato (sem markdown ```json):
     {{
-        "categoria": "Nome da Categoria",
+        "is_vestimenta": true,
+        "categoria": "Vestuário",
         "tags": ["tag1", "tag2", "tag3", "tag4"],
         "justificativa": "Breve justificativa de 1 frase em português"
     }}
@@ -197,9 +244,20 @@ def analyze_product_with_gemini(texto_produto: str, descricao: str = "") -> dict
     for model_name in candidate_models:
         try:
             result = _call_gemini_rest(api_key, model_name, prompt)
+            is_vestimenta = _parse_bool_flag(result.get("is_vestimenta"))
             cleaned_tags = _clean_tag_list(result.get("tags", []))
-            if cleaned_tags and result.get("categoria"):
+
+            if is_vestimenta is False:
                 return {
+                    "is_vestimenta": False,
+                    "categoria": str(result.get("categoria") or "Outros").strip(),
+                    "tags": cleaned_tags,
+                    "justificativa": str(result.get("justificativa") or "O item informado não é uma vestimenta.").strip(),
+                }
+
+            if is_vestimenta is True and cleaned_tags and result.get("categoria"):
+                return {
+                    "is_vestimenta": True,
                     "categoria": str(result["categoria"]).strip(),
                     "tags": cleaned_tags,
                     "justificativa": str(result.get("justificativa") or "Tags geradas automaticamente por IA.").strip(),
@@ -240,6 +298,16 @@ def create_produto(produto: ProdutoRequest):
         raise HTTPException(status_code=400, detail="Informe o nome e a descrição do produto.")
 
     analysis = analyze_product_with_gemini(nome, descricao)
+
+    if not analysis.get("is_vestimenta", False):
+        motivo = (analysis.get("justificativa") or "").strip()
+        if motivo and "não é uma vestimenta" in motivo.lower():
+            detail = motivo
+        elif motivo:
+            detail = f"Este produto não é uma vestimenta. {motivo}"
+        else:
+            detail = "Este produto não é uma vestimenta."
+        raise HTTPException(status_code=422, detail=detail)
 
     try:
         saved_product = save_produto(

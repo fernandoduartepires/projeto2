@@ -32,6 +32,21 @@ function normalizeTagClient(tag) {
         .replace(/[\u0300-\u036f]/g, '');
 }
 
+async function buildHttpError(response, defaultMessage) {
+    let errorMessage = defaultMessage;
+    try {
+        const errorPayload = await response.json();
+        if (errorPayload && typeof errorPayload.detail === 'string' && errorPayload.detail.trim()) {
+            errorMessage = errorPayload.detail.trim();
+        }
+    } catch (_) {
+        // mantém mensagem padrão caso a resposta não seja JSON
+    }
+    const err = new Error(errorMessage);
+    err.isValidation = response.status === 400 || response.status === 422;
+    return err;
+}
+
 document.addEventListener('DOMContentLoaded', () => {
     const productForm = document.getElementById('product-form');
     const loadProductsBtn = document.getElementById('load-products-btn');
@@ -112,7 +127,10 @@ async function submitProduct(texto) {
         });
 
         if (!response.ok) {
-            throw new Error(`HTTP error! status: ${response.status}`);
+            throw await buildHttpError(
+                response,
+                'Não foi possível cadastrar o produto agora. Tente novamente em instantes.'
+            );
         }
 
         const payload = await response.json();
@@ -139,9 +157,24 @@ async function submitProduct(texto) {
         loadRecentProducts(false, true);
     } catch (error) {
         console.error('Error submitting product:', error);
+        const title = error && error.isValidation
+            ? 'Produto não aceito'
+            : 'Erro ao cadastrar produto';
+        const message = (error && error.message && error.message !== 'Failed to fetch')
+            ? error.message
+            : 'Não foi possível cadastrar o produto agora. Tente novamente em instantes.';
+
         resultDiv.innerHTML = `
-            <div class="error-alert">
-                Não foi possível cadastrar o produto agora. Tente novamente em instantes.
+            <div class="error-alert" role="alert">
+                <div class="error-alert-header">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="12" cy="12" r="10"></circle>
+                        <line x1="12" y1="8" x2="12" y2="12"></line>
+                        <line x1="12" y1="16" x2="12.01" y2="16"></line>
+                    </svg>
+                    <span>${escapeHtml(title)}</span>
+                </div>
+                <p>${escapeHtml(message)}</p>
             </div>
         `;
     } finally {
@@ -192,7 +225,10 @@ async function loadRecentProducts(isInitialLoad = false, isSilentSync = false) {
     try {
         const response = await fetch(`${EFFECTIVE_API_BASE_URL}/produtos`);
         if (!response.ok) {
-            throw new Error(`HTTP error! status: ${response.status}`);
+            throw await buildHttpError(
+                response,
+                'Não foi possível carregar os produtos no momento.'
+            );
         }
 
         const payload = await response.json();
@@ -234,7 +270,10 @@ async function searchProductsByTags(query) {
     try {
         const response = await fetch(`${EFFECTIVE_API_BASE_URL}/produtos/busca?q=${encodeURIComponent(query)}`);
         if (!response.ok) {
-            throw new Error(`HTTP error! status: ${response.status}`);
+            throw await buildHttpError(
+                response,
+                'Não foi possível pesquisar os produtos no momento.'
+            );
         }
 
         const payload = await response.json();
@@ -317,7 +356,10 @@ async function deleteProduct(productId, actionsContainer) {
         });
 
         if (!response.ok) {
-            throw new Error(`HTTP error! status: ${response.status}`);
+            throw await buildHttpError(
+                response,
+                'Não foi possível remover este produto agora.'
+            );
         }
 
         const payload = await response.json();
