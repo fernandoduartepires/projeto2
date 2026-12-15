@@ -64,6 +64,22 @@ class TagHashTable:
         bucket.append((key, {product_id}))
         self._size += 1
 
+    def remove(self, tag: str, product_id: int) -> None:
+        """Remove a associação de um ID de produto com uma tag na Tabela de Dispersão."""
+        key = normalize_tag(tag)
+        if not key:
+            return
+
+        idx = self._hash(key)
+        bucket = self._buckets[idx]
+        for i, (existing_key, product_ids) in enumerate(bucket):
+            if existing_key == key:
+                product_ids.discard(product_id)
+                if not product_ids:
+                    bucket.pop(i)
+                    self._size -= 1
+                return
+
     def get(self, tag: str) -> List[int]:
         """Busca O(1) média pelos IDs de produtos associados à tag informada."""
         key = normalize_tag(tag)
@@ -152,6 +168,31 @@ class ProdutoHashTable:
         # Também indexa a categoria como tag auxiliar para ampliar a busca
         if produto.get("categoria"):
             self._tag_index.put(produto["categoria"], pid)
+
+    def remove(self, product_id: int) -> bool:
+        """Remove um produto e suas associações de tags da Tabela de Dispersão."""
+        pid = int(product_id)
+        idx = self._product_hash(pid)
+        bucket = self._product_buckets[idx]
+
+        removed_product = None
+        for i, (existing_id, prod) in enumerate(bucket):
+            if existing_id == pid:
+                removed_product = prod
+                bucket.pop(i)
+                self._product_count = max(0, self._product_count - 1)
+                break
+
+        if removed_product is None:
+            return False
+
+        for tag in removed_product.get("tags", []):
+            self._tag_index.remove(tag, pid)
+
+        if removed_product.get("categoria"):
+            self._tag_index.remove(removed_product["categoria"], pid)
+
+        return True
 
     def clear(self) -> None:
         self._tag_index.clear()

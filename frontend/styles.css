@@ -494,7 +494,77 @@ textarea:focus {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    flex-wrap: wrap;
     gap: 0.5rem;
+}
+
+.feed-meta-info {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.55rem;
+}
+
+.card-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    margin-left: auto;
+}
+
+.action-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    padding: 0.25rem 0.55rem;
+    font-size: 0.76rem;
+    font-weight: 600;
+    cursor: pointer;
+    background: transparent;
+    transition: background-color 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.action-btn:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+.remove-btn {
+    color: var(--text-muted);
+}
+
+.remove-btn:hover {
+    background-color: var(--danger-bg);
+    border-color: var(--danger-border);
+    color: var(--danger-text);
+}
+
+.confirm-remove-btn {
+    background-color: #dc2626;
+    color: #ffffff;
+}
+
+.confirm-remove-btn:hover:not(:disabled) {
+    background-color: #b91c1c;
+}
+
+.cancel-remove-btn {
+    background-color: var(--bg-subtle);
+    border-color: var(--border-color);
+    color: var(--text-secondary);
+}
+
+.cancel-remove-btn:hover:not(:disabled) {
+    background-color: #e2e8f0;
+    color: var(--text-primary);
+}
+
+.card-delete-error {
+    margin-top: 0.5rem;
+    font-size: 0.78rem;
+    color: var(--danger-text);
 }
 
 .match-badge {

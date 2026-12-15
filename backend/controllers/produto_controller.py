@@ -9,6 +9,7 @@ import urllib.error
 from models.produto_model import (
     save_produto,
     get_recent_produtos,
+    delete_produto,
     search_produtos_por_tags,
     get_hash_table_info,
 )
@@ -297,6 +298,24 @@ def search_produtos(q: str = Query(default="", description="Uma ou mais tags sep
     except Exception as e:
         print(f"Search error: {e}")
         raise HTTPException(status_code=500, detail="Error searching products by tags")
+
+
+@router.delete("/produtos/{produto_id}")
+def remove_produto(produto_id: int):
+    try:
+        deleted = delete_produto(produto_id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Produto não encontrado.")
+        return {
+            "status": "success",
+            "deleted_id": produto_id,
+            "hash_table": get_hash_table_info(),
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"Database error deleting product: {e}")
+        raise HTTPException(status_code=500, detail="Error deleting from database")
 
 
 @router.get("/hash-table")

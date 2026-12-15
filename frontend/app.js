@@ -12,6 +12,7 @@ const EFFECTIVE_API_BASE_URL = getEffectiveApiBaseUrl();
 
 let currentProducts = [];
 let activeSearchQuery = '';
+let lastCreatedProductId = null;
 
 function escapeHtml(text) {
     return String(text || '')
@@ -69,6 +70,23 @@ document.addEventListener('DOMContentLoaded', () => {
         const tagBtn = e.target.closest('.tag-pill[data-tag]');
         if (tagBtn) {
             quickSearchTag(tagBtn.getAttribute('data-tag'));
+            return;
+        }
+
+        const actionBtn = e.target.closest('[data-action][data-id]');
+        if (!actionBtn) return;
+
+        const action = actionBtn.getAttribute('data-action');
+        const productId = actionBtn.getAttribute('data-id');
+        const actionsContainer = actionBtn.closest('.card-actions');
+        if (!actionsContainer) return;
+
+        if (action === 'ask-remove') {
+            actionsContainer.innerHTML = renderConfirmRemoveActions(productId);
+        } else if (action === 'cancel-remove') {
+            actionsContainer.innerHTML = renderDefaultRemoveAction(productId);
+        } else if (action === 'confirm-remove') {
+            deleteProduct(productId, actionsContainer);
         }
     });
 
@@ -133,6 +151,7 @@ async function submitProduct(texto) {
 }
 
 function displayResult(product) {
+    lastCreatedProductId = product?.id ?? null;
     const resultDiv = document.getElementById('result-content');
     const theme = getCategoryTheme(product.categoria);
     const tagsHtml = (product.tags || [])
@@ -261,6 +280,72 @@ function updateCatalogStats(stats) {
     statsEl.textContent = label;
 }
 
+function renderDefaultRemoveAction(productId) {
+    const safeId = escapeHtml(productId);
+    return `
+        <button type="button" class="action-btn remove-btn" data-action="ask-remove" data-id="${safeId}" title="Remover produto">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="3 6 5 6 21 6"></polyline>
+                <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+                <path d="M10 11v6"></path>
+                <path d="M14 11v6"></path>
+                <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>
+            </svg>
+            <span>Remover</span>
+        </button>
+    `;
+}
+
+function renderConfirmRemoveActions(productId) {
+    const safeId = escapeHtml(productId);
+    return `
+        <button type="button" class="action-btn confirm-remove-btn" data-action="confirm-remove" data-id="${safeId}">Confirmar</button>
+        <button type="button" class="action-btn cancel-remove-btn" data-action="cancel-remove" data-id="${safeId}">Cancelar</button>
+    `;
+}
+
+async function deleteProduct(productId, actionsContainer) {
+    const card = actionsContainer.closest('.product-card');
+    const existingError = card ? card.querySelector('.card-delete-error') : null;
+    if (existingError) existingError.remove();
+
+    actionsContainer.innerHTML = `<button type="button" class="action-btn confirm-remove-btn" disabled>Removendo...</button>`;
+
+    try {
+        const response = await fetch(`${EFFECTIVE_API_BASE_URL}/produtos/${encodeURIComponent(productId)}`, {
+            method: 'DELETE'
+        });
+
+        if (!response.ok) {
+            throw new Error(`HTTP error! status: ${response.status}`);
+        }
+
+        const payload = await response.json();
+        currentProducts = currentProducts.filter(p => String(p.id) !== String(productId));
+        updateCatalogStats(payload.hash_table);
+
+        if (lastCreatedProductId !== null && String(lastCreatedProductId) === String(productId)) {
+            lastCreatedProductId = null;
+            document.getElementById('result-content').innerHTML = '';
+        }
+
+        if (activeSearchQuery) {
+            await searchProductsByTags(activeSearchQuery);
+        } else {
+            displayProductsFeed(currentProducts);
+        }
+    } catch (error) {
+        console.error('Error deleting product:', error);
+        actionsContainer.innerHTML = renderDefaultRemoveAction(productId);
+        if (card) {
+            const errEl = document.createElement('p');
+            errEl.className = 'card-delete-error';
+            errEl.textContent = 'Não foi possível remover este produto agora.';
+            card.appendChild(errEl);
+        }
+    }
+}
+
 function displayProductsFeed(products, highlightId = null, searchedTags = []) {
     const feedDiv = document.getElementById('products-feed');
 
@@ -310,8 +395,13 @@ function displayProductsFeed(products, highlightId = null, searchedTags = []) {
             <div>
                 <div class="tags-list">${tagsHtml}</div>
                 <div class="feed-meta">
-                    <span>Ref. #${escapeHtml(product.id)}</span>
-                    ${relevanceHtml}
+                    <div class="feed-meta-info">
+                        <span>Ref. #${escapeHtml(product.id)}</span>
+                        ${relevanceHtml}
+                    </div>
+                    <div class="card-actions">
+                        ${renderDefaultRemoveAction(productIdStr)}
+                    </div>
                 </div>
             </div>
         `;

@@ -201,6 +201,23 @@ def _get_via_supabase_rest(limit: int = 100) -> list:
         raise
 
 
+def _delete_via_supabase_rest(produto_id: int) -> bool:
+    url = f"{SUPABASE_URL}/rest/v1/produtos?id=eq.{int(produto_id)}"
+    req = urllib.request.Request(
+        url,
+        headers=_supabase_headers({"Prefer": "return=representation"}),
+        method="DELETE",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            rows = json.loads(resp.read().decode("utf-8"))
+            return isinstance(rows, list) and len(rows) > 0
+    except urllib.error.HTTPError as http_err:
+        err_body = http_err.read().decode("utf-8", errors="ignore")
+        print(f"Supabase REST DELETE HTTPError ({http_err.code}): {err_body}")
+        raise
+
+
 def init_db():
     try:
         if DB_TYPE != "supabase_rest":
@@ -293,6 +310,35 @@ def get_recent_produtos(limit: int = 100, sync_table: bool = True) -> list:
             if sync_table:
                 catalog_hash_table.rebuild(items)
             return items
+        raise
+    finally:
+        db.close()
+
+
+def delete_produto(produto_id: int) -> bool:
+    if DB_TYPE == "supabase_rest":
+        deleted = _delete_via_supabase_rest(produto_id)
+        if deleted:
+            catalog_hash_table.remove(produto_id)
+        return deleted
+
+    db = SessionLocal()
+    try:
+        produto = db.query(Produto).filter(Produto.id == produto_id).first()
+        if produto is None:
+            return False
+        db.delete(produto)
+        db.commit()
+        catalog_hash_table.remove(produto_id)
+        return True
+    except Exception as e:
+        db.rollback()
+        if SUPABASE_URL.startswith("http") and SUPABASE_KEY:
+            print(f"SQLAlchemy delete failed ({e}), falling back to Supabase REST API.")
+            deleted = _delete_via_supabase_rest(produto_id)
+            if deleted:
+                catalog_hash_table.remove(produto_id)
+            return deleted
         raise
     finally:
         db.close()
