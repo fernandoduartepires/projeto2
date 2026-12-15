@@ -10,8 +10,11 @@ function getEffectiveApiBaseUrl() {
 
 const EFFECTIVE_API_BASE_URL = getEffectiveApiBaseUrl();
 
+let allCatalogProducts = [];
 let currentProducts = [];
 let activeSearchQuery = '';
+let activeSearchedTags = [];
+let activeCategoryFilter = '';
 let lastCreatedProductId = null;
 
 function escapeHtml(text) {
@@ -30,6 +33,35 @@ function normalizeTagClient(tag) {
         .toLowerCase()
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '');
+}
+
+async function buildHttpError(response, defaultMessage) {
+    let errorMessage = defaultMessage;
+    try {
+        const errorPayload = await response.json();
+        if (errorPayload && typeof errorPayload.detail === 'string' && errorPayload.detail.trim()) {
+            errorMessage = errorPayload.detail.trim();
+        }
+    } catch (_) {
+        // mantém mensagem padrão caso a resposta não seja JSON
+    }
+    const err = new Error(errorMessage);
+    err.isValidation = response.status === 400 || response.status === 422;
+    return err;
+}
+
+function showToast(message, type = 'success') {
+    const container = document.getElementById('toast-container');
+    if (!container) return;
+
+    const toast = document.createElement('div');
+    toast.className = `toast ${type === 'error' ? 'toast-error' : 'toast-success'}`;
+    toast.textContent = message;
+    container.appendChild(toast);
+
+    setTimeout(() => {
+        toast.remove();
+    }, 3200);
 }
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -67,6 +99,13 @@ document.addEventListener('DOMContentLoaded', () => {
     clearSearchBtn.addEventListener('click', clearSearch);
 
     document.addEventListener('click', (e) => {
+        const categoryChip = e.target.closest('.category-chip[data-category]');
+        if (categoryChip) {
+            activeCategoryFilter = categoryChip.getAttribute('data-category') || '';
+            renderFeed();
+            return;
+        }
+
         const tagBtn = e.target.closest('.tag-pill[data-tag]');
         if (tagBtn) {
             quickSearchTag(tagBtn.getAttribute('data-tag'));
@@ -78,15 +117,21 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const action = actionBtn.getAttribute('data-action');
         const productId = actionBtn.getAttribute('data-id');
+        const card = actionBtn.closest('.product-card');
         const actionsContainer = actionBtn.closest('.card-actions');
-        if (!actionsContainer) return;
 
-        if (action === 'ask-remove') {
+        if (action === 'ask-remove' && actionsContainer) {
             actionsContainer.innerHTML = renderConfirmRemoveActions(productId);
-        } else if (action === 'cancel-remove') {
-            actionsContainer.innerHTML = renderDefaultRemoveAction(productId);
-        } else if (action === 'confirm-remove') {
+        } else if (action === 'cancel-remove' && actionsContainer) {
+            actionsContainer.innerHTML = renderDefaultActions(productId);
+        } else if (action === 'confirm-remove' && actionsContainer) {
             deleteProduct(productId, actionsContainer);
+        } else if (action === 'ask-edit' && card) {
+            openInlineEdit(productId, card);
+        } else if (action === 'cancel-edit') {
+            renderFeed();
+        } else if (action === 'save-edit' && card) {
+            saveProductEdit(productId, card);
         }
     });
 
@@ -112,7 +157,10 @@ async function submitProduct(texto) {
         });
 
         if (!response.ok) {
-            throw new Error(`HTTP error! status: ${response.status}`);
+            throw await buildHttpError(
+                response,
+                'Não foi possível cadastrar o produto agora. Tente novamente em instantes.'
+            );
         }
 
         const payload = await response.json();
@@ -122,26 +170,36 @@ async function submitProduct(texto) {
 
         document.getElementById('product-input').value = '';
 
-        // Limpa busca ativa para exibir o produto recém-adicionado na vitrine
+        // Limpa busca e filtro ativos para exibir o produto recém-adicionado na vitrine
         activeSearchQuery = '';
+        activeSearchedTags = [];
+        activeCategoryFilter = '';
         document.getElementById('search-input').value = '';
         document.getElementById('clear-search-btn').classList.add('hidden');
         document.getElementById('search-status').classList.add('hidden');
 
         if (newProduct) {
-            currentProducts = [
+            allCatalogProducts = [
                 newProduct,
-                ...currentProducts.filter(p => String(p.id) !== String(newProduct.id))
+                ...allCatalogProducts.filter(p => String(p.id) !== String(newProduct.id))
             ];
-            displayProductsFeed(currentProducts, newProduct.id);
+            currentProducts = [...allCatalogProducts];
+            renderFeed(newProduct.id);
         }
 
         loadRecentProducts(false, true);
     } catch (error) {
         console.error('Error submitting product:', error);
+        const title = error && error.isValidation
+            ? 'Produto não aceito'
+            : 'Erro ao cadastrar produto';
+        const message = (error && error.message && error.message !== 'Failed to fetch')
+            ? error.message
+            : 'Não foi possível cadastrar o produto agora. Tente novamente em instantes.';
+
         resultDiv.innerHTML = `
-            <div class="error-alert">
-                Não foi possível cadastrar o produto agora. Tente novamente em instantes.
+            <div class="error-alert" role="alert">
+                <strong>${escapeHtml(title)}:</strong> ${escapeHtml(message)}
             </div>
         `;
     } finally {
@@ -182,7 +240,7 @@ async function loadRecentProducts(isInitialLoad = false, isSilentSync = false) {
     const loadBtn = document.getElementById('load-products-btn');
     const loadBtnText = loadBtn ? loadBtn.querySelector('span') : null;
 
-    if (isInitialLoad && currentProducts.length === 0) {
+    if (isInitialLoad && allCatalogProducts.length === 0) {
         feedDiv.innerHTML = '<div class="state-box"><p>Carregando produtos da loja...</p></div>';
     } else if (loadBtn && !isSilentSync) {
         if (loadBtnText) loadBtnText.textContent = 'Atualizando...';
@@ -192,20 +250,29 @@ async function loadRecentProducts(isInitialLoad = false, isSilentSync = false) {
     try {
         const response = await fetch(`${EFFECTIVE_API_BASE_URL}/produtos`);
         if (!response.ok) {
-            throw new Error(`HTTP error! status: ${response.status}`);
+            throw await buildHttpError(
+                response,
+                'Não foi possível carregar os produtos no momento.'
+            );
         }
 
         const payload = await response.json();
-        currentProducts = payload.data || [];
+        allCatalogProducts = payload.data || [];
+        if (!activeSearchQuery) {
+            currentProducts = [...allCatalogProducts];
+            activeSearchedTags = [];
+        }
         updateCatalogStats(payload.hash_table);
-        displayProductsFeed(currentProducts);
+        if (!activeSearchQuery) {
+            renderFeed();
+        }
     } catch (error) {
         console.error('Error loading products:', error);
         const statsEl = document.getElementById('hash-stats');
-        if (statsEl && currentProducts.length === 0) {
+        if (statsEl && allCatalogProducts.length === 0) {
             statsEl.textContent = 'Vitrine indisponível';
         }
-        if (currentProducts.length === 0) {
+        if (allCatalogProducts.length === 0) {
             feedDiv.innerHTML = `
                 <div class="state-box state-box-error">
                     <h3>Vitrine temporariamente indisponível</h3>
@@ -228,25 +295,30 @@ async function searchProductsByTags(query) {
     const statusDiv = document.getElementById('search-status');
 
     activeSearchQuery = query;
+    activeCategoryFilter = '';
     clearBtn.classList.remove('hidden');
     feedDiv.innerHTML = '<div class="state-box"><p>Buscando produtos...</p></div>';
 
     try {
         const response = await fetch(`${EFFECTIVE_API_BASE_URL}/produtos/busca?q=${encodeURIComponent(query)}`);
         if (!response.ok) {
-            throw new Error(`HTTP error! status: ${response.status}`);
+            throw await buildHttpError(
+                response,
+                'Não foi possível pesquisar os produtos no momento.'
+            );
         }
 
         const payload = await response.json();
         const results = payload.data || [];
-        const searchedTags = payload.tags_buscadas || [];
+        activeSearchedTags = payload.tags_buscadas || [];
+        currentProducts = results;
         updateCatalogStats(payload.hash_table);
 
         statusDiv.classList.remove('hidden');
-        const termsText = searchedTags.map(t => escapeHtml(t)).join(', ');
+        const termsText = activeSearchedTags.map(t => escapeHtml(t)).join(', ');
         statusDiv.innerHTML = `Resultados para <strong>${termsText}</strong> — ${results.length} produto(s) encontrado(s).`;
 
-        displayProductsFeed(results, null, searchedTags);
+        renderFeed();
     } catch (error) {
         console.error('Error searching products:', error);
         feedDiv.innerHTML = `
@@ -266,6 +338,8 @@ function quickSearchTag(tag) {
 
 function clearSearch() {
     activeSearchQuery = '';
+    activeSearchedTags = [];
+    activeCategoryFilter = '';
     document.getElementById('search-input').value = '';
     document.getElementById('clear-search-btn').classList.add('hidden');
     document.getElementById('search-status').classList.add('hidden');
@@ -280,9 +354,58 @@ function updateCatalogStats(stats) {
     statsEl.textContent = label;
 }
 
-function renderDefaultRemoveAction(productId) {
+function renderCategoryFilters(products) {
+    const container = document.getElementById('category-filters');
+    if (!container) return;
+
+    if (!products || products.length === 0) {
+        container.classList.add('hidden');
+        container.innerHTML = '';
+        activeCategoryFilter = '';
+        return;
+    }
+
+    const counts = new Map();
+    products.forEach(p => {
+        const cat = (p.categoria || 'Outros').trim() || 'Outros';
+        counts.set(cat, (counts.get(cat) || 0) + 1);
+    });
+
+    if (activeCategoryFilter && !counts.has(activeCategoryFilter)) {
+        activeCategoryFilter = '';
+    }
+
+    const sortedCategories = Array.from(counts.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    const chipsHtml = [
+        `<button type="button" class="category-chip ${activeCategoryFilter === '' ? 'active' : ''}" data-category="">Todas (${products.length})</button>`,
+        ...sortedCategories.map(([cat, count]) => {
+            const isActive = activeCategoryFilter === cat;
+            return `<button type="button" class="category-chip ${isActive ? 'active' : ''}" data-category="${escapeHtml(cat)}">${escapeHtml(cat)} (${count})</button>`;
+        })
+    ].join('');
+
+    container.innerHTML = chipsHtml;
+    container.classList.remove('hidden');
+}
+
+function renderFeed(highlightId = null) {
+    renderCategoryFilters(currentProducts);
+    const filtered = activeCategoryFilter
+        ? currentProducts.filter(p => ((p.categoria || 'Outros').trim() || 'Outros') === activeCategoryFilter)
+        : currentProducts;
+    displayProductsFeed(filtered, highlightId, activeSearchedTags);
+}
+
+function renderDefaultActions(productId) {
     const safeId = escapeHtml(productId);
     return `
+        <button type="button" class="action-btn edit-btn" data-action="ask-edit" data-id="${safeId}" title="Editar produto">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 20h9"></path>
+                <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
+            </svg>
+            <span>Editar</span>
+        </button>
         <button type="button" class="action-btn remove-btn" data-action="ask-remove" data-id="${safeId}" title="Remover produto">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <polyline points="3 6 5 6 21 6"></polyline>
@@ -304,6 +427,105 @@ function renderConfirmRemoveActions(productId) {
     `;
 }
 
+function openInlineEdit(productId, card) {
+    const product = currentProducts.find(p => String(p.id) === String(productId));
+    if (!product) return;
+
+    const nome = (product.nome || '').trim();
+    const descricao = (product.descricao || '').trim();
+    const initialText = descricao && descricao !== nome
+        ? (descricao.startsWith(nome.replace(/\.\.\.$/, '')) ? descricao : `${nome}\n${descricao}`)
+        : (nome || descricao);
+
+    const safeId = escapeHtml(productId);
+    card.innerHTML = `
+        <div class="inline-edit-form">
+            <label for="edit-input-${safeId}">Editar nome e descrição</label>
+            <textarea id="edit-input-${safeId}" class="inline-edit-textarea" rows="3">${escapeHtml(initialText)}</textarea>
+            <div class="inline-edit-actions">
+                <button type="button" class="action-btn cancel-remove-btn" data-action="cancel-edit" data-id="${safeId}">Cancelar</button>
+                <button type="button" class="action-btn save-edit-btn" data-action="save-edit" data-id="${safeId}">Salvar</button>
+            </div>
+        </div>
+    `;
+
+    const textarea = card.querySelector('.inline-edit-textarea');
+    if (textarea) {
+        textarea.focus();
+        textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+    }
+}
+
+async function saveProductEdit(productId, card) {
+    const textarea = card.querySelector('.inline-edit-textarea');
+    const saveBtn = card.querySelector('[data-action="save-edit"]');
+    const cancelBtn = card.querySelector('[data-action="cancel-edit"]');
+    const existingError = card.querySelector('.card-delete-error');
+    if (existingError) existingError.remove();
+
+    const texto = textarea ? textarea.value.trim() : '';
+    if (!texto) {
+        const errEl = document.createElement('p');
+        errEl.className = 'card-delete-error';
+        errEl.textContent = 'Informe o nome e a descrição do produto.';
+        card.appendChild(errEl);
+        return;
+    }
+
+    if (saveBtn) {
+        saveBtn.disabled = true;
+        saveBtn.textContent = 'Salvando...';
+    }
+    if (cancelBtn) cancelBtn.disabled = true;
+
+    try {
+        const response = await fetch(`${EFFECTIVE_API_BASE_URL}/produtos/${encodeURIComponent(productId)}`, {
+            method: 'PUT',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({ texto })
+        });
+
+        if (!response.ok) {
+            throw await buildHttpError(
+                response,
+                'Não foi possível salvar as alterações agora.'
+            );
+        }
+
+        const payload = await response.json();
+        const updated = payload.data;
+        updateCatalogStats(payload.hash_table);
+
+        if (updated) {
+            allCatalogProducts = allCatalogProducts.map(p => (String(p.id) === String(productId) ? updated : p));
+            currentProducts = currentProducts.map(p => (String(p.id) === String(productId) ? updated : p));
+            if (lastCreatedProductId !== null && String(lastCreatedProductId) === String(productId)) {
+                displayResult(updated);
+            }
+        }
+
+        showToast('Produto atualizado com sucesso!');
+        if (activeSearchQuery) {
+            await searchProductsByTags(activeSearchQuery);
+        } else {
+            renderFeed(productId);
+        }
+    } catch (error) {
+        console.error('Error updating product:', error);
+        if (saveBtn) {
+            saveBtn.disabled = false;
+            saveBtn.textContent = 'Salvar';
+        }
+        if (cancelBtn) cancelBtn.disabled = false;
+        const errEl = document.createElement('p');
+        errEl.className = 'card-delete-error';
+        errEl.textContent = error.message || 'Não foi possível salvar as alterações agora.';
+        card.appendChild(errEl);
+    }
+}
+
 async function deleteProduct(productId, actionsContainer) {
     const card = actionsContainer.closest('.product-card');
     const existingError = card ? card.querySelector('.card-delete-error') : null;
@@ -317,10 +539,14 @@ async function deleteProduct(productId, actionsContainer) {
         });
 
         if (!response.ok) {
-            throw new Error(`HTTP error! status: ${response.status}`);
+            throw await buildHttpError(
+                response,
+                'Não foi possível remover este produto agora.'
+            );
         }
 
         const payload = await response.json();
+        allCatalogProducts = allCatalogProducts.filter(p => String(p.id) !== String(productId));
         currentProducts = currentProducts.filter(p => String(p.id) !== String(productId));
         updateCatalogStats(payload.hash_table);
 
@@ -329,18 +555,19 @@ async function deleteProduct(productId, actionsContainer) {
             document.getElementById('result-content').innerHTML = '';
         }
 
+        showToast('Produto removido da vitrine.');
         if (activeSearchQuery) {
             await searchProductsByTags(activeSearchQuery);
         } else {
-            displayProductsFeed(currentProducts);
+            renderFeed();
         }
     } catch (error) {
         console.error('Error deleting product:', error);
-        actionsContainer.innerHTML = renderDefaultRemoveAction(productId);
+        actionsContainer.innerHTML = renderDefaultActions(productId);
         if (card) {
             const errEl = document.createElement('p');
             errEl.className = 'card-delete-error';
-            errEl.textContent = 'Não foi possível remover este produto agora.';
+            errEl.textContent = error.message || 'Não foi possível remover este produto agora.';
             card.appendChild(errEl);
         }
     }
@@ -350,9 +577,13 @@ function displayProductsFeed(products, highlightId = null, searchedTags = []) {
     const feedDiv = document.getElementById('products-feed');
 
     if (!products || products.length === 0) {
-        feedDiv.innerHTML = activeSearchQuery
-            ? '<div class="state-box"><h3>Nenhum produto encontrado</h3><p>Tente buscar por outra palavra-chave ou limpe o filtro para ver toda a vitrine.</p></div>'
-            : '<div class="state-box"><h3>Sua vitrine ainda está vazia</h3><p>Adicione o primeiro produto no formulário ao lado para começar.</p></div>';
+        if (activeCategoryFilter) {
+            feedDiv.innerHTML = '<div class="state-box"><h3>Nenhum produto nessa categoria</h3><p>Selecione "Todas" acima para visualizar os demais itens da vitrine.</p></div>';
+        } else {
+            feedDiv.innerHTML = activeSearchQuery
+                ? '<div class="state-box"><h3>Nenhum produto encontrado</h3><p>Tente buscar por outra palavra-chave ou limpe o filtro para ver toda a vitrine.</p></div>'
+                : '<div class="state-box"><h3>Sua vitrine ainda está vazia</h3><p>Adicione o primeiro produto no formulário ao lado para começar.</p></div>';
+        }
         return;
     }
 
@@ -400,7 +631,7 @@ function displayProductsFeed(products, highlightId = null, searchedTags = []) {
                         ${relevanceHtml}
                     </div>
                     <div class="card-actions">
-                        ${renderDefaultRemoveAction(productIdStr)}
+                        ${renderDefaultActions(productIdStr)}
                     </div>
                 </div>
             </div>

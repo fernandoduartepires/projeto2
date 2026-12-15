@@ -218,6 +218,35 @@ def _delete_via_supabase_rest(produto_id: int) -> bool:
         raise
 
 
+def _update_via_supabase_rest(
+    produto_id: int, nome: str, descricao: str, categoria: str, tags: list, justificativa: str
+) -> dict | None:
+    url = f"{SUPABASE_URL}/rest/v1/produtos?id=eq.{int(produto_id)}"
+    payload = {
+        "nome": nome,
+        "descricao": descricao,
+        "categoria": categoria,
+        "tags": json.dumps(tags, ensure_ascii=False),
+        "justificativa": justificativa,
+    }
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers=_supabase_headers({"Prefer": "return=representation"}),
+        method="PATCH",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            rows = json.loads(resp.read().decode("utf-8"))
+            if isinstance(rows, list) and rows:
+                return _serialize_produto_row(rows[0])
+            return None
+    except urllib.error.HTTPError as http_err:
+        err_body = http_err.read().decode("utf-8", errors="ignore")
+        print(f"Supabase REST PATCH HTTPError ({http_err.code}): {err_body}")
+        raise
+
+
 def init_db():
     try:
         if DB_TYPE != "supabase_rest":
@@ -233,6 +262,53 @@ def sync_hash_table(limit: int = 500) -> list:
     produtos = get_recent_produtos(limit=limit, sync_table=False)
     catalog_hash_table.rebuild(produtos)
     return produtos
+
+
+def update_produto(
+    produto_id: int, nome: str, descricao: str, categoria: str, tags: list, justificativa: str
+) -> dict | None:
+    clean_tags = _parse_tags(tags)
+
+    if DB_TYPE == "supabase_rest":
+        updated = _update_via_supabase_rest(produto_id, nome, descricao, categoria, clean_tags, justificativa)
+        if updated:
+            catalog_hash_table.upsert(updated)
+        return updated
+
+    db = SessionLocal()
+    try:
+        produto = db.query(Produto).filter(Produto.id == produto_id).first()
+        if produto is None:
+            return None
+        produto.nome = nome
+        produto.descricao = descricao
+        produto.categoria = categoria
+        produto.tags = json.dumps(clean_tags, ensure_ascii=False)
+        produto.justificativa = justificativa
+        db.commit()
+        db.refresh(produto)
+        updated = {
+            "id": produto.id,
+            "nome": produto.nome or "",
+            "descricao": produto.descricao or "",
+            "categoria": produto.categoria or "Outros",
+            "tags": _parse_tags(produto.tags),
+            "justificativa": produto.justificativa or "",
+            "created_at": str(produto.created_at or ""),
+        }
+        catalog_hash_table.upsert(updated)
+        return updated
+    except Exception as e:
+        db.rollback()
+        if SUPABASE_URL.startswith("http") and SUPABASE_KEY:
+            print(f"SQLAlchemy update failed ({e}), falling back to Supabase REST API.")
+            updated = _update_via_supabase_rest(produto_id, nome, descricao, categoria, clean_tags, justificativa)
+            if updated:
+                catalog_hash_table.upsert(updated)
+            return updated
+        raise
+    finally:
+        db.close()
 
 
 def save_produto(nome: str, descricao: str, categoria: str, tags: list, justificativa: str) -> dict:

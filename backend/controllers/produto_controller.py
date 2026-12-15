@@ -9,6 +9,7 @@ import urllib.error
 from models.produto_model import (
     save_produto,
     get_recent_produtos,
+    update_produto,
     delete_produto,
     search_produtos_por_tags,
     get_hash_table_info,
@@ -168,12 +169,12 @@ def analyze_product_with_gemini(texto_produto: str, descricao: str = "") -> dict
         return fallback_smart_tagging(combined_input)
 
     prompt = f"""
-    Você é um assistente de catalogação e indexação para um e-commerce.
+    Você é um assistente de organização de catálogo para uma loja virtual.
     O usuário informou o nome e a descrição do produto juntos no texto abaixo.
     Analise esse texto e gere:
     1. A 'categoria' principal do e-commerce (ex: Calçados, Esporte e Lazer, Eletrônicos, Informática, Vestuário, Casa e Decoração, Acessórios, Beleza e Saúde, Outros).
-    2. Uma lista de 4 a 7 'tags' relevantes, curtas, em português, em minúsculas e sem '#' (ex: ["calçado", "esporte", "corrida", "azul", "tênis"]), úteis para busca de clientes e indexação em Tabela de Dispersão.
-    3. Uma 'justificativa' curta (1 frase em português) explicando a escolha das tags.
+    2. Uma lista de 4 a 7 'tags' relevantes, curtas, em português, em minúsculas e sem '#' (ex: ["calçado", "esporte", "corrida", "azul", "tênis"]), úteis para clientes encontrarem o produto na busca da loja.
+    3. Uma 'justificativa' curta (1 frase simples e amigável em português para o lojista/cliente, sem jargões técnicos) explicando a categoria e os destaques do produto.
 
     Produto (nome e descrição): "{combined_input}"
 
@@ -181,7 +182,7 @@ def analyze_product_with_gemini(texto_produto: str, descricao: str = "") -> dict
     {{
         "categoria": "Nome da Categoria",
         "tags": ["tag1", "tag2", "tag3", "tag4"],
-        "justificativa": "Breve justificativa de 1 frase em português"
+        "justificativa": "Breve frase amigável explicando a categoria do produto"
     }}
     """
 
@@ -202,7 +203,7 @@ def analyze_product_with_gemini(texto_produto: str, descricao: str = "") -> dict
                 return {
                     "categoria": str(result["categoria"]).strip(),
                     "tags": cleaned_tags,
-                    "justificativa": str(result.get("justificativa") or "Tags geradas automaticamente por IA.").strip(),
+                    "justificativa": str(result.get("justificativa") or "Produto classificado automaticamente pelas suas características.").strip(),
                 }
         except Exception as e:
             print(f"Aviso ao chamar Gemini REST '{model_name}': {e}")
@@ -257,6 +258,38 @@ def create_produto(produto: ProdutoRequest):
     except Exception as e:
         print(f"Database error: {e}")
         raise HTTPException(status_code=500, detail="Error saving to database")
+
+
+@router.put("/produtos/{produto_id}")
+@router.patch("/produtos/{produto_id}")
+def edit_produto(produto_id: int, produto: ProdutoRequest):
+    nome, descricao = _extract_nome_e_descricao(produto)
+    if not nome or not descricao:
+        raise HTTPException(status_code=400, detail="Informe o nome e a descrição do produto.")
+
+    analysis = analyze_product_with_gemini(nome, descricao)
+
+    try:
+        updated_product = update_produto(
+            produto_id=produto_id,
+            nome=nome,
+            descricao=descricao,
+            categoria=analysis.get("categoria", "Outros"),
+            tags=analysis.get("tags", []),
+            justificativa=analysis.get("justificativa", "Sem justificativa"),
+        )
+        if not updated_product:
+            raise HTTPException(status_code=404, detail="Produto não encontrado.")
+        return {
+            "status": "success",
+            "data": updated_product,
+            "hash_table": get_hash_table_info(),
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"Database error updating product: {e}")
+        raise HTTPException(status_code=500, detail="Error updating database")
 
 
 @router.get("/produtos")

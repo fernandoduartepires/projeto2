@@ -12,6 +12,42 @@ def normalize_tag(tag: str) -> str:
     return " ".join(without_accents.split())
 
 
+def _term_variants(term: str) -> List[str]:
+    """Gera variantes simples de singular/plural em português para melhorar a busca."""
+    variants: List[str] = []
+    if len(term) <= 3:
+        return variants
+
+    if term.endswith("oes") or term.endswith("aes") or term.endswith("aos"):
+        variants.append(term[:-3] + "ao")
+    elif term.endswith("ns"):
+        variants.append(term[:-2] + "m")
+    elif term.endswith("is") and len(term) > 4:
+        variants.append(term[:-2] + "l")
+        variants.append(term[:-1])
+    elif term.endswith("res") or term.endswith("zes"):
+        variants.append(term[:-2])
+    elif term.endswith("s") and not term.endswith("ss"):
+        variants.append(term[:-1])
+
+    if not term.endswith("s"):
+        variants.append(term + "s")
+        if term.endswith("m"):
+            variants.append(term[:-1] + "ns")
+        elif term.endswith("r") or term.endswith("z"):
+            variants.append(term + "es")
+        elif term.endswith("ao"):
+            variants.append(term[:-2] + "oes")
+
+    seen: Set[str] = {term}
+    unique: List[str] = []
+    for v in variants:
+        if v and v not in seen:
+            seen.add(v)
+            unique.append(v)
+    return unique
+
+
 class TagHashTable:
     """
     Tabela de Dispersão (Hash Table) explícita com encadeamento (chaining)
@@ -93,6 +129,18 @@ class TagHashTable:
                 return sorted(product_ids)
         return []
 
+    def search_partial(self, term: str) -> List[Tuple[str, Set[int]]]:
+        """Busca chaves armazenadas que contenham o termo pesquisado."""
+        key = normalize_tag(term)
+        if not key or len(key) < 3:
+            return []
+        matches: List[Tuple[str, Set[int]]] = []
+        for bucket in self._buckets:
+            for existing_key, product_ids in bucket:
+                if key in existing_key or existing_key in key:
+                    matches.append((existing_key, product_ids))
+        return matches
+
     def clear(self) -> None:
         self._buckets = [[] for _ in range(self._capacity)]
         self._size = 0
@@ -169,6 +217,22 @@ class ProdutoHashTable:
         if produto.get("categoria"):
             self._tag_index.put(produto["categoria"], pid)
 
+    def upsert(self, produto: Dict[str, Any]) -> None:
+        """Atualiza um produto existente (removendo tags antigas) ou insere um novo."""
+        if not produto or produto.get("id") is None:
+            return
+        pid = int(produto["id"])
+        if self._get_product(pid) is not None:
+            self.remove(pid)
+        self.insert(produto)
+
+    def _iter_all_products(self) -> List[Dict[str, Any]]:
+        items: List[Dict[str, Any]] = []
+        for bucket in self._product_buckets:
+            for _, prod in bucket:
+                items.append(prod)
+        return items
+
     def remove(self, product_id: int) -> bool:
         """Remove um produto e suas associações de tags da Tabela de Dispersão."""
         pid = int(product_id)
@@ -224,23 +288,66 @@ class ProdutoHashTable:
 
         score_by_id: Dict[int, int] = {}
         matched_tags_by_id: Dict[int, List[str]] = {}
+        matched_tag_count_by_id: Dict[int, int] = {}
+
+        def add_hit(pid: int, tag_label: str, weight: int) -> None:
+            score_by_id[pid] = score_by_id.get(pid, 0) + weight
+            existing = matched_tags_by_id.setdefault(pid, [])
+            if tag_label not in existing:
+                existing.append(tag_label)
+                matched_tag_count_by_id[pid] = matched_tag_count_by_id.get(pid, 0) + 1
+
+        all_products = None
 
         for term in normalized_terms:
             matched_ids = self._tag_index.get(term)
-            for pid in matched_ids:
-                score_by_id[pid] = score_by_id.get(pid, 0) + 1
-                matched_tags_by_id.setdefault(pid, []).append(term)
+            if matched_ids:
+                for pid in matched_ids:
+                    add_hit(pid, term, 2)
+                continue
+
+            # 1. Tenta variantes simples de singular/plural na Tabela de Dispersão
+            variant_matched = False
+            for variant in _term_variants(term):
+                v_ids = self._tag_index.get(variant)
+                if v_ids:
+                    variant_matched = True
+                    for pid in v_ids:
+                        add_hit(pid, variant, 2)
+            if variant_matched:
+                continue
+
+            # 2. Fallback por correspondência parcial em tags indexadas
+            partial_matches = self._tag_index.search_partial(term)
+            if partial_matches:
+                for matched_key, pids in partial_matches:
+                    for pid in pids:
+                        add_hit(pid, matched_key, 1)
+                continue
+
+            # 3. Fallback textual no nome/descrição dos produtos armazenados
+            if len(term) >= 3:
+                if all_products is None:
+                    all_products = self._iter_all_products()
+                for prod in all_products:
+                    pid = int(prod["id"])
+                    searchable = normalize_tag(f"{prod.get('nome', '')} {prod.get('descricao', '')}")
+                    if term in searchable:
+                        score_by_id[pid] = score_by_id.get(pid, 0) + 1
+                        matched_tags_by_id.setdefault(pid, [])
 
         results: List[Dict[str, Any]] = []
         for pid, score in score_by_id.items():
             prod = self._get_product(pid)
             if prod is not None:
                 enriched = dict(prod)
-                enriched["tags_correspondentes"] = matched_tags_by_id.get(pid, [])
-                enriched["relevancia"] = score
+                matched = matched_tags_by_id.get(pid, [])
+                enriched["tags_correspondentes"] = matched
+                enriched["relevancia"] = matched_tag_count_by_id.get(pid, 1 if score > 0 else 0)
+                enriched["_score"] = score
                 results.append(enriched)
 
-        results.sort(key=lambda item: (-item["relevancia"], -int(item.get("id") or 0)))
+        results.sort(key=lambda item: (-item.pop("_score", 0), -item["relevancia"], -int(item.get("id") or 0)))
         return results, normalized_terms
 
     def get_info(self) -> Dict[str, Any]:
